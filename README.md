@@ -82,7 +82,7 @@ Claude 内部：
 ```bash
 git clone https://github.com/maimai-dot/skill-auto-installer.git
 mkdir -p ~/.claude/skills/skill-auto-installer
-cp skill-auto-installer/skills/skill-auto-installer/SKILL.md ~/.claude/skills/skill-auto-installer/
+cp -R skill-auto-installer/skills/skill-auto-installer/. ~/.claude/skills/skill-auto-installer/
 ```
 
 ### 方式三：Hook 增强（可选，只读预扫）
