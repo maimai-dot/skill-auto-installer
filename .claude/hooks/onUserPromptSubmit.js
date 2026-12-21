@@ -69,7 +69,7 @@ function findSkillDirs(rootDir, skillName) {
     return matches;
   }
 
-  const maxDepth = 2;
+  const maxDepth = 4;
   function walk(dir, depth) {
     let entries;
     try {
@@ -80,7 +80,8 @@ function findSkillDirs(rootDir, skillName) {
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name.startsWith(".")) continue;
       const full = path.join(dir, entry.name);
-      if (entry.name === skillName && depth <= maxDepth) {
+      if (entry.name === skillName && depth <= maxDepth &&
+          fs.existsSync(path.join(full, "SKILL.md"))) {
         try {
           const realMatch = fs.realpathSync(full);
           if (isInside(rootReal, realMatch) && !matches.includes(realMatch)) {
