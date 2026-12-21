@@ -86,7 +86,23 @@ test("frontmatterName parses quoted and plain names", () => {
   assert.equal(frontmatterName("---\nname: \"frontend-design\"\n---\n"), "frontend-design");
   assert.equal(frontmatterName("---\nname: pdf # inline comment\n---\n"), "pdf");
   assert.equal(frontmatterName("---\nname: \"pdf\" # comment\n---\n"), "pdf");
+  assert.equal(frontmatterName("---\nname: 'pdf''s'\n---\n"), "pdf's");
+  assert.equal(frontmatterName("---\nname: \"pdf's\"\n---\n"), "pdf's");
+  assert.equal(frontmatterName("---\nname: 'pdf' garbage\n---\n"), null);
+  assert.equal(frontmatterName("---\nname: \"pdf\n---\n"), null);
   assert.equal(frontmatterName("# no frontmatter\n"), null);
+});
+
+test("a quoted mismatched name does not pass validation", (t) => {
+  const home = makeHome(t);
+  const dir = path.join(
+    home, ".claude", "plugins", "marketplaces", "m1", "skills", "pdf"
+  );
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "SKILL.md"), "---\nname: 'pdf''s'\n---\n", "utf8");
+  const res = run(home, ["inspect", "pdf"]);
+  assert.equal(res.code, 1);
+  assert.equal(res.json.code, "NAME_MISMATCH");
 });
 
 test("allowlist rejects unknown or path-like skill names", (t) => {
