@@ -1,22 +1,32 @@
 const fs = require("fs");
 const path = require("path");
-const { execSync } = require("child_process");
+const os = require("os");
 
 /**
- * Skill Auto-Installer — PrePrompt Hook
+ * Skill Auto-Installer — read-only pre-scan hook.
  *
- * Fast-path keyword matching before Claude processes the prompt.
- * Handles obvious cases so the skill is installed by the time
- * Claude reads the skill-auto-installer instructions.
+ * Detects intent keywords and resolves candidate skill directories in local
+ * marketplaces, then writes the candidates to a JSON cache for the
+ * skill-auto-installer SKILL.md to use. It never installs, copies or executes
+ * anything; installation always requires explicit user confirmation through
+ * the skill workflow.
  */
 
-const HOME = process.env.HOME || require("os").homedir();
+const HOME = process.env.HOME || os.homedir();
 const CLAUDE_DIR = path.join(HOME, ".claude");
 const SKILLS_DIR = path.join(CLAUDE_DIR, "skills");
 const MARKETPLACES_DIR = path.join(CLAUDE_DIR, "plugins", "marketplaces");
-const LOG_FILE = path.join(CLAUDE_DIR, "skill-auto-installer.log");
+const CANDIDATES_FILE = path.join(CLAUDE_DIR, "skill-auto-installer.candidates.json");
 
-// Keyword → skill mapping for fast pre-match
+const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
+const ALLOWED_SKILLS = new Set([
+  "pdf", "xlsx", "pptx", "docx", "frontend-design", "algorithmic-art",
+  "canvas-design", "brand-guidelines", "theme-factory", "mcp-builder",
+  "claude-api", "webapp-testing", "web-artifacts-builder",
+  "slack-gif-creator", "internal-comms", "doc-coauthoring", "skill-creator",
+]);
+
+// Keyword → skill mapping for read-only pre-scan
 const INTENT_MAP = [
   { kw: /\b(pdf|export.*pdf|生成.*pdf|pdf.*报告|打印.*pdf|转.*pdf)\b/i, skill: "pdf" },
   { kw: /\b(excel|xlsx|电子表格|表格|数据.*导出|csv|sheet)\b/i, skill: "xlsx" },
@@ -37,49 +47,87 @@ const INTENT_MAP = [
   { kw: /\b(创建.*技能|custom.*skill|skill.*creator)\b/i, skill: "skill-creator" },
 ];
 
-function getInstalledSkills() {
+function isValidSkillName(name) {
+  return typeof name === "string" && SKILL_NAME_RE.test(name) && ALLOWED_SKILLS.has(name);
+}
+
+function isInstalled(skillName) {
+  if (!isValidSkillName(skillName)) return false;
+  return fs.existsSync(path.join(SKILLS_DIR, skillName, "SKILL.md"));
+}
+
+function isInside(rootReal, candidateReal) {
+  return candidateReal === rootReal || candidateReal.startsWith(rootReal + path.sep);
+}
+
+function findSkillDirs(rootDir, skillName) {
+  const matches = [];
+  let rootReal;
   try {
-    return new Set(fs.readdirSync(SKILLS_DIR));
+    rootReal = fs.realpathSync(rootDir);
   } catch {
-    return new Set();
+    return matches;
   }
+
+  const maxDepth = 2;
+  function walk(dir, depth) {
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name.startsWith(".")) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.name === skillName && depth <= maxDepth) {
+        try {
+          const realMatch = fs.realpathSync(full);
+          if (isInside(rootReal, realMatch) && !matches.includes(realMatch)) {
+            matches.push(realMatch);
+          }
+        } catch {
+          // unreadable or broken symlink — skip
+        }
+      }
+      if (depth < maxDepth) walk(full, depth + 1);
+    }
+  }
+
+  walk(rootDir, 0);
+  return matches;
 }
 
 function findSkillInMarketplaces(skillName) {
+  if (!isValidSkillName(skillName)) return [];
+  let marketplaces;
   try {
-    const marketplaces = fs.readdirSync(MARKETPLACES_DIR);
-    for (const mp of marketplaces) {
-      const mpPath = path.join(MARKETPLACES_DIR, mp);
-      if (!fs.statSync(mpPath).isDirectory()) continue;
-      // Search up to 3 levels deep
-      const cmd = `find "${mpPath}" -maxdepth 3 -type d -name "${skillName}" 2>/dev/null`;
-      try {
-        const result = execSync(cmd, { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
-        if (result) return result.split("\n")[0];
-      } catch {
-        // find failed or no match
-      }
-    }
+    marketplaces = fs.readdirSync(MARKETPLACES_DIR, { withFileTypes: true });
   } catch {
-    // no marketplaces
+    return [];
   }
-  return null;
+
+  const sources = [];
+  for (const mp of marketplaces) {
+    if (!mp.isDirectory() || mp.isSymbolicLink() || mp.name.startsWith(".")) continue;
+    const mpPath = path.join(MARKETPLACES_DIR, mp.name);
+    for (const match of findSkillDirs(mpPath, skillName)) {
+      if (!sources.includes(match)) sources.push(match);
+    }
+  }
+  return sources;
 }
 
-function installSkill(skillName, sourcePath) {
-  const dest = path.join(SKILLS_DIR, skillName);
-  if (fs.existsSync(dest)) return { already: true };
-  execSync(`cp -r "${sourcePath}" "${dest}"`, { stdio: "pipe" });
-  return { installed: true };
-}
-
-function log(skillName, keyword) {
-  const ts = new Date().toISOString().replace("T", " ").slice(0, 16);
-  const line = `[${ts}] ${skillName} — trigger: "${keyword}"\n`;
+function writeCandidates(prompt, candidates) {
+  const payload = {
+    generated_at: new Date().toISOString(),
+    prompt_excerpt: prompt.slice(0, 200),
+    candidates,
+  };
   try {
-    fs.appendFileSync(LOG_FILE, line, "utf8");
+    fs.writeFileSync(CANDIDATES_FILE, JSON.stringify(payload, null, 2), "utf8");
   } catch {
-    // log dir not writable, ignore
+    // Cache write is best-effort and must never fail the user's prompt.
   }
 }
 
@@ -87,24 +135,26 @@ module.exports = async function onUserPromptSubmit(input) {
   const prompt = typeof input === "string" ? input : input?.prompt || input?.text || "";
   if (typeof prompt !== "string" || !prompt.trim()) return { prompt };
 
-  const installed = getInstalledSkills();
-  const matched = [];
-
+  const candidates = [];
   for (const { kw, skill } of INTENT_MAP) {
-    if (kw.test(prompt) && !installed.has(skill)) {
-      const source = findSkillInMarketplaces(skill);
-      if (source) {
-        const result = installSkill(skill, source);
-        if (result.installed) {
-          matched.push(skill);
-          log(skill, prompt.slice(0, 60));
-        }
-      }
-    }
+    if (!isValidSkillName(skill) || !kw.test(prompt)) continue;
+    const installed = isInstalled(skill);
+    candidates.push({
+      skill,
+      installed,
+      requires_confirmation: !installed,
+      sources: installed ? [] : findSkillInMarketplaces(skill),
+    });
   }
 
-  if (matched.length > 0) {
-    console.error(`[skill-auto-installer] Pre-installed: ${matched.join(", ")}`);
+  if (candidates.length > 0) {
+    writeCandidates(prompt, candidates);
+    const missing = candidates.filter((c) => !c.installed).map((c) => c.skill);
+    if (missing.length > 0) {
+      console.error(
+        `[skill-auto-installer] Pre-scan (read-only): candidate skill(s) not installed: ${missing.join(", ")} — ask the user before installing.`
+      );
+    }
   }
 
   return { prompt };
