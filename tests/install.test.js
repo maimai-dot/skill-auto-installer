@@ -90,7 +90,21 @@ test("frontmatterName parses quoted and plain names", () => {
   assert.equal(frontmatterName("---\nname: \"pdf's\"\n---\n"), "pdf's");
   assert.equal(frontmatterName("---\nname: 'pdf' garbage\n---\n"), null);
   assert.equal(frontmatterName("---\nname: \"pdf\n---\n"), null);
+  assert.equal(frontmatterName("---\nname: \"pdf\\n\"\n---\n"), "pdf\n");
+  assert.equal(frontmatterName("---\nname: \" pdf \"\n---\n"), " pdf ");
   assert.equal(frontmatterName("# no frontmatter\n"), null);
+});
+
+test("escaped whitespace in a quoted name does not pass validation", (t) => {
+  const home = makeHome(t);
+  const dir = path.join(
+    home, ".claude", "plugins", "marketplaces", "m1", "skills", "pdf"
+  );
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "SKILL.md"), "---\nname: \"pdf\\n\"\n---\n", "utf8");
+  const res = run(home, ["inspect", "pdf"]);
+  assert.equal(res.code, 1);
+  assert.equal(res.json.code, "NAME_MISMATCH");
 });
 
 test("a quoted mismatched name does not pass validation", (t) => {
