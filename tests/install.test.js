@@ -84,6 +84,8 @@ test("normalizeMode strips group/other write and special bits", () => {
 test("frontmatterName parses quoted and plain names", () => {
   assert.equal(frontmatterName("---\nname: pdf\ndescription: x\n---\n# PDF\n"), "pdf");
   assert.equal(frontmatterName("---\nname: \"frontend-design\"\n---\n"), "frontend-design");
+  assert.equal(frontmatterName("---\nname: pdf # inline comment\n---\n"), "pdf");
+  assert.equal(frontmatterName("---\nname: \"pdf\" # comment\n---\n"), "pdf");
   assert.equal(frontmatterName("# no frontmatter\n"), null);
 });
 
@@ -328,8 +330,14 @@ test("read-only skill directories and normalized modes (POSIX)", (t) => {
   const hook = path.join(scripts, "run.sh");
   fs.writeFileSync(hook, "#!/bin/sh\necho hi\n");
   fs.chmodSync(hook, 0o775);
+  const tools = path.join(dir, "tools");
+  fs.mkdirSync(tools);
+  const extensionless = path.join(tools, "runner");
+  fs.writeFileSync(extensionless, "#!/bin/sh\nexit 0\n");
+  fs.chmodSync(extensionless, 0o755);
   fs.chmodSync(path.join(dir, "SKILL.md"), 0o664);
   fs.chmodSync(scripts, 0o775);
+  fs.chmodSync(tools, 0o755);
   fs.chmodSync(dir, 0o555);
 
   const inspect = run(home, ["inspect", "pdf"]);
@@ -339,6 +347,9 @@ test("read-only skill directories and normalized modes (POSIX)", (t) => {
   assert.equal(modes["SKILL.md"], "644");
   assert.equal(modes.scripts, "755");
   assert.equal(modes["scripts/run.sh"], "755");
+  assert.equal(modes["tools/runner"], "755");
+  assert.ok(inspect.json.flaggedFiles.includes("scripts/run.sh"));
+  assert.ok(inspect.json.flaggedFiles.includes("tools/runner"));
 
   const publish = run(home, ["publish", "pdf", inspect.json.snapshotDir]);
   assert.equal(publish.code, 0, publish.stdout);
