@@ -73,6 +73,8 @@ Claude 内部：
 ```bash
 /plugin marketplace add maimai-dot/skill-auto-installer
 /plugin install skill-auto-installer
+# 或一步安装（Claude Code 2.1.275+）：
+/plugin install skill-auto-installer --marketplace maimai-dot/skill-auto-installer
 ```
 
 ### 方式二：Git Clone

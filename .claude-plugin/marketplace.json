@@ -1,13 +1,8 @@
 {
   "name": "skill-auto-installer",
-  "displayName": "Skill Auto-Installer",
-  "description": "Natural language intent analysis → skill recommendation → source inspection → confirmed install.",
   "owner": {
     "name": "QM152"
   },
-  "repository": "https://github.com/maimai-dot/skill-auto-installer",
-  "license": "MIT",
-  "version": "1.1.0",
   "plugins": [
     {
       "name": "skill-auto-installer",
